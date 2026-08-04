@@ -1,0 +1,33 @@
+# Python-generated files
+__pycache__/
+*.py[oc]
+build/
+dist/
+wheels/
+*.egg-info
+.ruff_cache/
+
+# Virtual environments
+.venv
+.local/
+
+# Rust build artifacts
+**/target/
+
+# runtime outputs (screenshots, logs) — not source
+run/
+screen/
+*.log
+run_live.png
+*.png
+!docs/assets/*.png
+
+# Model checkpoints are large and architecture-specific.
+*.bin
+
+# secrets — never commit tokens
+.env
+.env.local
+*.token
+
+tools/crack_rng

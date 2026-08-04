@@ -1,0 +1,31 @@
+[project]
+name = "2048-solver"
+version = "1.0.0"
+description = "ADB-driven solver for the monobank variant of 2048"
+readme = "README.md"
+requires-python = ">=3.12"
+license = "MIT"
+dependencies = [
+    "numpy>=2.0",
+    "pillow>=10.0",
+]
+
+[project.optional-dependencies]
+dev = ["ruff>=0.12"]
+
+[project.scripts]
+solver2048 = "solver2048.cli:main"
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+solver2048 = ["config.json"]
+
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
