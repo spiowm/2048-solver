@@ -179,7 +179,7 @@ def main(argv=None):
     suggest.add_argument("--weights", type=Path, help="use the Rust engine with this checkpoint")
     suggest.add_argument(
         "--native-bin",
-        default=os.environ.get("NATIVE_BIN", "native/target/release/solver2048"),
+        default=os.environ.get("NATIVE_BIN", "target/release/solver2048"),
         help="path to the Rust executable (default: %(default)s)",
     )
     suggest.add_argument(

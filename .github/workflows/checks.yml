@@ -12,9 +12,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
-      - run: cargo fmt --manifest-path native/Cargo.toml --check
-      - run: cargo clippy --locked --manifest-path native/Cargo.toml --all-targets -- -D warnings
-      - run: cargo test --locked --manifest-path native/Cargo.toml
+      - run: cargo fmt --check
+      - run: cargo clippy --locked --all-targets -- -D warnings
+      - run: cargo test --locked
 
   python:
     runs-on: ubuntu-latest

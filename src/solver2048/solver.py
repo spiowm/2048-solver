@@ -54,7 +54,7 @@ SCORE_2048_PENALTY = 4_000_000.0
 SCORE_ADJ_MAX_WEIGHT = 60000.0
 HOARD_EXP = 10  # 1024 -- the tile we hoard and must keep apart
 
-# Extended hoarding features (formulas mirror native/src/heuristic.rs). Kept at 0:
+# Extended hoarding features (formulas mirror engine/src/heuristic.rs). Kept at 0:
 # hand-guessed weights REGRESSED live play (~13k, early gridlock) -- these need
 # LEARNED weights (n-tuple TD), not manual tuning. See native/NTUPLE_TD_SPEC.md.
 SCORE_CORNER_BONUS = 0.0  # 1024 in a row's corner cell (pos 0/3)
@@ -178,7 +178,7 @@ def _row_heuristic(cells):
     # adjacent 1024 tiles risk a forced game-ending merge -> penalize (spread them)
     adj_max = sum(1 for i in range(3) if line[i] == line[i + 1] == HOARD_EXP)
 
-    # extended hoarding features (mirror native/src/heuristic.rs)
+    # extended hoarding features (mirror engine/src/heuristic.rs)
     corner = (line[0] == HOARD_EXP) + (line[3] == HOARD_EXP) if SCORE_CORNER_BONUS else 0
     edge = (line[1] == HOARD_EXP) + (line[2] == HOARD_EXP) if SCORE_EDGE_BONUS else 0
     sep = 0

@@ -22,7 +22,7 @@
 ```bash
 git clone https://github.com/spiowm/2048-solver.git
 cd 2048-solver
-cargo run --release --locked --manifest-path native/Cargo.toml -- \
+cargo run --release --locked -- \
   selfplay --games 4 --seed 2048 --depth 2 --threads 2
 ```
 
@@ -46,7 +46,7 @@ Rust пакує 16 клітинок в одне 64-бітне число. Таб
 mkdir -p .local
 curl -fL https://github.com/spiowm/2048-solver/releases/download/v1.0.0/weights.bin \
   -o .local/weights.bin
-native/target/release/solver2048 selfplay \
+target/release/solver2048 selfplay \
   --games 4 --seed 2048 --depth 2 --threads 2 --nn .local/weights.bin
 ```
 
@@ -63,7 +63,7 @@ zstd -d .local/weights-late.bin.zst -o .local/weights-late.bin
 LATE_NN=.local/weights-late.bin A4_FEED=3 BAND_GUARD=1250 \
 RELEASE_H=4 A4_RELEASE_TARGET=52200 CROSS_TARGET=52152 \
 ROLLOUT_K=128 ROLLOUT_MIN_SCORE=42000 ROLLOUT_TARGET=52050 ROLLOUT_THREADS=2 \
-  native/target/release/solver2048 selfplay \
+  target/release/solver2048 selfplay \
   --games 4 --seed 2048 --depth 3 --threads 2 --nn .local/weights.bin
 ```
 
@@ -93,7 +93,7 @@ solver2048 suggest --image docs/assets/board.png
 
 ## Код і ліцензія
 
-- [`native/`](native/) містить правила гри, пошук, самогру й навчання.
+- [`engine/`](engine/) містить правила гри, пошук, самогру й навчання.
 - [`src/solver2048/`](src/solver2048/) містить читання дошки з PNG, ADB і Python-солвер.
 - [`tests/`](tests/) містить тести Python. Тести Rust лежать поруч із кодом.
 
