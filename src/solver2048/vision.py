@@ -1,50 +1,33 @@
-"""
-Vision: read the monobank 2048 board from a phone screenshot.
-
-Strategy (no OCR / no system deps, just numpy+PIL):
-  * The board is a fixed 4x4 grid at known cell centers (calibrated once from a
-    screenshot; see GRID below). Auto-refine is available but the app UI does
-    not move, so hardcoded geometry is reliable.
-  * Empty vs occupied: mean brightness at the cell center.
-  * Tile value: a perceptual hash of the digit shape (downscaled+thresholded
-    crop). The rendered number is pixel-stable per value, so the same value
-    always yields the same hash. The hash->value map is learned online and
-    persisted to config.json. A never-before-seen value (each of 8,16,...,4096
-    appears at most once as a "new" tile) is flagged as UnknownTile so it can
-    be identified once by looking at the saved crop, then cached forever.
-"""
+"""Read 2048 tiles from a screenshot using calibrated cells and digit templates."""
 
 from __future__ import annotations
 
 import json
 import os
+from pathlib import Path
 
 import numpy as np
 from PIL import Image
 
-PACKAGE_CONFIG_PATH = os.path.join(os.path.dirname(__file__), "config.json")
-PROJECT_DIR = os.path.dirname(os.path.dirname(os.path.dirname(__file__)))
-CONFIG_PATH = os.environ.get(
-    "SOLVER2048_CONFIG", os.path.join(PROJECT_DIR, ".local", "config.json")
-)
-
-# Calibrated on 1080x2400 screenshots of com.ftband.monogame.Game2028Activity.
+PACKAGE_CONFIG_PATH = Path(__file__).with_name("config.json")
 GRID = {
-    "cx": [198, 414, 630, 846],  # column centers (x)
-    "cy": [903, 1125, 1347, 1569],  # row centers (y)
-    "cell": 216,  # cell pitch (px)
-    "empty_bright_max": 60,  # center brightness below this => empty cell
-    # digit crop half-extents around a cell center (< half cell pitch so we
-    # never capture a neighbouring tile's digit)
+    "cx": [198, 414, 630, 846],
+    "cy": [903, 1125, 1347, 1569],
+    "empty_bright_max": 60,
     "crop_hx": 105,
     "crop_hy": 100,
-    # perceptual-hash grid
     "phash_w": 20,
     "phash_h": 12,
-    "max_hamming": 26,  # accept a template match within this bit distance
-    # score region (x0,y0,x1,y1) — "Рахунок" number, refined in calibrate step
-    "score_box": [70, 400, 470, 500],
+    "max_hamming": 26,
 }
+GRID_BY_SIZE = {
+    "1080x2400": {},
+    "1080x2340": {"cx": [215, 431, 648, 864], "cy": [883, 1099, 1316, 1532]},
+}
+
+
+class VisionError(ValueError):
+    pass
 
 
 class UnknownTile(Exception):
@@ -56,18 +39,65 @@ class UnknownTile(Exception):
         super().__init__(f"unknown tile at r{row}c{col} aspect={sig[0]}")
 
 
+def config_path():
+    return Path(os.environ.get("SOLVER2048_CONFIG", ".local/config.json")).expanduser()
+
+
 def load_config():
-    path = CONFIG_PATH if os.path.exists(CONFIG_PATH) else PACKAGE_CONFIG_PATH
-    if os.path.exists(path):
-        with open(path) as f:
-            return json.load(f)
-    return {"grid": GRID, "templates": []}
+    path = config_path()
+    if not path.is_file():
+        path = PACKAGE_CONFIG_PATH
+    return json.loads(path.read_text(encoding="utf-8"))
 
 
 def save_config(cfg):
-    os.makedirs(os.path.dirname(CONFIG_PATH), exist_ok=True)
-    with open(CONFIG_PATH, "w") as f:
-        json.dump(cfg, f, indent=2)
+    path = config_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(cfg, indent=2) + "\n", encoding="utf-8")
+
+
+def grid_for(size, cfg):
+    width, height = size
+    key = f"{width}x{height}"
+    profiles = cfg.get("grid_by_size", {})
+    if key not in GRID_BY_SIZE and key not in profiles:
+        raise VisionError(
+            f"No grid for {key}. Run solver2048 calibrate with the first and last tile centers."
+        )
+    grid = {**GRID, **cfg.get("grid", {}), **GRID_BY_SIZE.get(key, {}), **profiles.get(key, {})}
+    for axis, limit, radius in (
+        ("cx", width, max(grid["crop_hx"], grid.get("brightness_radius", 22))),
+        ("cy", height, max(grid["crop_hy"], grid.get("brightness_radius", 22))),
+    ):
+        centers = grid[axis]
+        if (
+            len(centers) != 4
+            or centers != sorted(set(centers))
+            or radius < 1
+            or centers[0] < radius
+            or centers[-1] + radius > limit
+        ):
+            raise VisionError(f"The calibrated grid does not fit the {key} screenshot.")
+    return grid
+
+
+def calibrate(cfg, size, first, last):
+    width, height = size
+    distance_x = last[0] - first[0]
+    distance_y = last[1] - first[1]
+    if min(distance_x, distance_y) < 12:
+        raise VisionError("Use the centers of the top-left and bottom-right cells, in that order.")
+    grid = {
+        "cx": [round(first[0] + i * distance_x / 3) for i in range(4)],
+        "cy": [round(first[1] + i * distance_y / 3) for i in range(4)],
+        "crop_hx": max(1, round(distance_x / 3 * 0.46)),
+        "crop_hy": max(1, round(distance_y / 3 * 0.46)),
+        "brightness_radius": max(1, round(min(distance_x, distance_y) / 3 * 0.10)),
+    }
+    key = f"{width}x{height}"
+    profiles = {**cfg.get("grid_by_size", {}), key: grid}
+    grid_for(size, {**cfg, "grid_by_size": profiles})
+    cfg["grid_by_size"] = profiles
 
 
 def _to_np(image):
@@ -81,7 +111,7 @@ def _cell_center_brightness(arr, cx, cy, r=22):
     return float(patch.mean())
 
 
-def _digit_signature(arr, cx, cy, grid, clean_components=False):
+def _digit_signature(arr, cx, cy, grid):
     """Translation/scale-invariant signature of the digit shape at a cell.
 
     Isolate the bright (white) digit pixels, crop tightly to their bounding box,
@@ -100,8 +130,6 @@ def _digit_signature(arr, cx, cy, grid, clean_components=False):
     whiteness = crop.min(axis=2)
     thr = max(150.0, whiteness.max() * 0.6)
     mask = whiteness > thr
-    if clean_components:
-        mask = _remove_small_components(mask)
     ys, xs = np.where(mask)
     w, h = grid["phash_w"], grid["phash_h"]
     if len(xs) < 8:  # essentially no digit
@@ -118,46 +146,6 @@ def _digit_signature(arr, cx, cy, grid, clean_components=False):
     for b in bits:
         val = (val << 1) | int(b)
     return (aspect, val, w * h)
-
-
-def _remove_small_components(mask):
-    """Discard isolated H.264 speckles before computing the digit bbox.
-
-    Screenrecord compression occasionally turns a few shadow pixels near the
-    crop edge white. A single such pixel can greatly enlarge the tight bbox and
-    destroy the otherwise stable perceptual hash. Real glyph components contain
-    hundreds of connected pixels; observed compression artifacts contain 1–20.
-    """
-    height, width = mask.shape
-    seen = np.zeros(mask.shape, dtype=np.bool_)
-    components = []
-    for y, x in zip(*np.where(mask)):
-        if seen[y, x]:
-            continue
-        seen[y, x] = True
-        stack = [(int(y), int(x))]
-        component = []
-        while stack:
-            cy, cx = stack.pop()
-            component.append((cy, cx))
-            for dy in (-1, 0, 1):
-                for dx in (-1, 0, 1):
-                    if dx == 0 and dy == 0:
-                        continue
-                    ny, nx = cy + dy, cx + dx
-                    if 0 <= ny < height and 0 <= nx < width and mask[ny, nx] and not seen[ny, nx]:
-                        seen[ny, nx] = True
-                        stack.append((ny, nx))
-        components.append(component)
-    if not components:
-        return mask
-    min_size = max(8, int(max(map(len, components)) * 0.05))
-    cleaned = np.zeros(mask.shape, dtype=np.bool_)
-    for component in components:
-        if len(component) >= min_size:
-            ys, xs = zip(*component)
-            cleaned[ys, xs] = True
-    return cleaned
 
 
 def _match_value(sig, templates, max_hamming):
@@ -182,8 +170,7 @@ def add_template(cfg, value, sig):
     )
 
 
-# Quantized-aspect buckets per digit count (measured: 1-digit~3, 2-digit~6,
-# 3-digit~9, 4-digit~12). Used to sanity-check an auto-seeded value.
+# Typical digit widths, used to reject an implausible template label.
 _ASPECT_BUCKETS = {1: (2, 4), 2: (5, 7), 3: (8, 10), 4: (11, 15)}
 
 
@@ -198,7 +185,7 @@ def _crop_image(arr, cx, cy, grid):
     return Image.fromarray(crop)
 
 
-def read_board(image, cfg=None, learn=True):
+def read_board(image, cfg=None):
     """Return a 4x4 list of tile values (0 = empty).
 
     Raises UnknownTile if an occupied cell's digit hash is not in the map.
@@ -214,13 +201,14 @@ def read_board_annotated(image, cfg=None):
     """Like read_board but collects unknown cells instead of raising.
 
     Returns (board, unknowns) where board has 0 for empty/unknown cells and
-    unknowns is a list of (row, col, sig, crop_img). Lets the caller auto-seed
-    a genuinely new tile value (see main.capture_and_read)."""
-    cfg = cfg or load_config()
-    grid = cfg.get("grid", GRID)
-    templates = cfg.get("templates", [])
-    max_ham = grid.get("max_hamming", 26)
+    unknowns is a list of (row, col, signature, crop_image).
+    """
+    cfg = load_config() if cfg is None else cfg
     arr = _to_np(image)
+    grid = grid_for((arr.shape[1], arr.shape[0]), cfg)
+    templates = cfg.get("templates", [])
+    max_ham = grid["max_hamming"]
+    radius = grid.get("brightness_radius", 22)
 
     board = [[0] * 4 for _ in range(4)]
     unknowns = []
@@ -228,69 +216,13 @@ def read_board_annotated(image, cfg=None):
         cy = grid["cy"][r]
         for c in range(4):
             cx = grid["cx"][c]
-            bright = _cell_center_brightness(arr, cx, cy)
+            bright = _cell_center_brightness(arr, cx, cy, radius)
             if bright < grid["empty_bright_max"]:
                 continue
             sig = _digit_signature(arr, cx, cy, grid)
             value = _match_value(sig, templates, max_ham)
-            if value is None:
-                # The common path is the cheap raw hash. Only pay for connected
-                # component cleanup when compression speckles made it unknown.
-                cleaned_sig = _digit_signature(arr, cx, cy, grid, clean_components=True)
-                cleaned_value = _match_value(cleaned_sig, templates, max_ham)
-                if cleaned_value is not None:
-                    sig, value = cleaned_sig, cleaned_value
             if value is not None:
                 board[r][c] = value
             else:
                 unknowns.append((r, c, sig, _crop_image(arr, cx, cy, grid)))
     return board, unknowns
-
-
-def read_all_crops(image, cfg=None):
-    """Debug helper: return {(r,c): (brightness, sig, PIL crop)} for every cell."""
-    cfg = cfg or load_config()
-    grid = cfg.get("grid", GRID)
-    arr = _to_np(image)
-    out = {}
-    for r in range(4):
-        cy = grid["cy"][r]
-        for c in range(4):
-            cx = grid["cx"][c]
-            bright = _cell_center_brightness(arr, cx, cy)
-            sig = _digit_signature(arr, cx, cy, grid)
-            out[(r, c)] = (round(bright, 1), sig, _crop_image(arr, cx, cy, grid))
-    return out
-
-
-def hamming(sig_a, sig_b):
-    return (sig_a[1] ^ sig_b[1]).bit_count()
-
-
-if __name__ == "__main__":
-    import sys
-
-    path = sys.argv[1] if len(sys.argv) > 1 else "screen/Screenshot_20260712-135627.png"
-    img = Image.open(path)
-    cfg = load_config()
-    crops = read_all_crops(img, cfg)
-    print(f"{path}  ({img.size})")
-    occupied = []
-    for r in range(4):
-        line = []
-        for c in range(4):
-            b, sig, _ = crops[(r, c)]
-            is_occ = b >= cfg.get("grid", GRID)["empty_bright_max"]
-            line.append(f"{'#' if is_occ else '.'}{b:>5.0f}")
-            if is_occ:
-                occupied.append(((r, c), sig))
-        print("  ".join(line))
-    print("\noccupied signatures:")
-    for (r, c), sig in occupied:
-        print(f"  r{r}c{c}: aspect={sig[0]} bits={sig[1]:x}")
-    if len(occupied) >= 2:
-        print("\npairwise Hamming distances:")
-        for i in range(len(occupied)):
-            for j in range(i + 1, len(occupied)):
-                d = hamming(occupied[i][1], occupied[j][1])
-                print(f"  {occupied[i][0]} vs {occupied[j][0]}: {d}")
