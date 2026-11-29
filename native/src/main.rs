@@ -1,7 +1,9 @@
+mod a4;
 mod board;
 mod game;
 mod heuristic;
 mod ntuple;
+mod rollout;
 mod search;
 mod train;
 mod tune;
@@ -12,7 +14,7 @@ use heuristic::Weights;
 #[derive(Parser)]
 #[command(
     name = "solver2048",
-    about = "Fast native 2048 solver (monobank variant)"
+    about = "Offline solver for 2048 with a first-2048 finish"
 )]
 struct Cli {
     #[command(subcommand)]
@@ -23,7 +25,7 @@ struct Cli {
 enum Commands {
     /// Run self-play games and report score statistics
     Selfplay {
-        #[arg(long, default_value_t = 100)]
+        #[arg(long, default_value_t = 100, value_parser = clap::value_parser!(u32).range(1..))]
         games: u32,
         #[arg(long, default_value_t = 12345)]
         seed: u64,
@@ -49,6 +51,7 @@ enum Commands {
         #[arg(long, default_value_t = 500)]
         eval_every: u32,
     },
+    /// Tune the hand-built board heuristic
     Tune {
         #[arg(long, default_value_t = 60)]
         games_per_eval: u32,
@@ -75,8 +78,7 @@ enum Commands {
         #[arg(long)]
         depth: Option<u32>,
     },
-    /// Persistent move server: loads the nn once, then reads a hex board per
-    /// line on stdin and prints the best direction per line (for the live loop).
+    /// Read one hex board per line and print directions in ranked order.
     Serve {
         #[arg(long)]
         nn: String,
@@ -202,8 +204,7 @@ fn main() {
                 if s == "quit" {
                     break;
                 }
-                let parts: Vec<&str> = s.split_whitespace().collect();
-                let board_val = match u64::from_str_radix(parts[0].trim_start_matches("0x"), 16) {
+                let board_val = match u64::from_str_radix(s.trim_start_matches("0x"), 16) {
                     Ok(v) => v,
                     Err(_) => {
                         writeln!(out, "-1").ok();
@@ -211,30 +212,7 @@ fn main() {
                         continue;
                     }
                 };
-                let ranked = if parts.len() >= 3 {
-                    let state = parts[1].parse::<u32>();
-                    let remaining = parts[2].parse::<u8>();
-                    match (state, remaining) {
-                        (Ok(state), Ok(remaining)) => {
-                            let known_depth = parts
-                                .get(3)
-                                .and_then(|x| x.parse::<u8>().ok())
-                                .unwrap_or(8)
-                                .min(remaining.saturating_add(1));
-                            search::ranked_moves_known(
-                                board_val,
-                                &tables,
-                                Some(&net),
-                                state,
-                                remaining,
-                                known_depth,
-                            )
-                        }
-                        _ => Vec::new(),
-                    }
-                } else {
-                    search::ranked_moves(board_val, &tables, Some(&net), depth)
-                };
+                let ranked = search::ranked_moves(board_val, &tables, Some(&net), depth);
                 if ranked.is_empty() {
                     writeln!(out, "-1").ok();
                 } else {

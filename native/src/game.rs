@@ -1,7 +1,7 @@
 /// Self-play game loop and statistics reporting.
 use crate::board;
 use crate::heuristic::{Tables, Weights};
-use crate::search;
+use crate::rollout;
 use rand::Rng;
 use rand::SeedableRng;
 use rand_chacha::ChaCha8Rng;
@@ -38,7 +38,17 @@ pub fn insert_random_tile(board: u64, rng: &mut GameRng) -> u64 {
     board | (exp << (4 * pos))
 }
 
-/// Play one complete game. Returns GameResult.
+/// Count tiles with a particular exponent in the packed board.
+pub fn count_exp(mut board: u64, exponent: u64) -> u32 {
+    let mut count = 0;
+    for _ in 0..16 {
+        count += u32::from(board & 0xF == exponent);
+        board >>= 4;
+    }
+    count
+}
+
+/// Play one complete game with locally generated spawns.
 pub fn play_one_game(
     tables: &Tables,
     rng: &mut GameRng,
@@ -52,7 +62,15 @@ pub fn play_one_game(
     let mut moves = 0u32;
     let mut ended_by_2048 = false;
 
-    while let Some(dir) = search::best_move(board, tables, nn, depth) {
+    let mut late = false;
+    let mut finishing = false;
+
+    while let Some(mut dir) =
+        rollout::policy_step(board, score, tables, nn, depth, &mut late, &mut finishing)
+    {
+        if rollout::gate(board, score, finishing) {
+            dir = rollout::choose(board, score, dir, tables, nn, depth, late, finishing);
+        }
         score += board::move_score(board, dir, tables) as u64;
         board = board::execute_move(board, dir, tables);
         moves += 1;

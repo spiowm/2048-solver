@@ -6,6 +6,7 @@ dist/
 wheels/
 *.egg-info
 .ruff_cache/
+.pytest_cache/
 
 # Virtual environments
 .venv
@@ -29,5 +30,3 @@ run_live.png
 .env
 .env.local
 *.token
-
-tools/crack_rng
