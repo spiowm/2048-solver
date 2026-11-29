@@ -30,3 +30,5 @@ run_live.png
 .env
 .env.local
 *.token
+
+.notes/
