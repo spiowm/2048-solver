@@ -1,7 +1,7 @@
 [project]
 name = "2048-solver"
-version = "1.0.0"
-description = "ADB-driven solver for the monobank variant of 2048"
+version = "2.0.0"
+description = "Offline 2048 solver and Android board reader"
 readme = "README.md"
 requires-python = ">=3.12"
 license = "MIT"
