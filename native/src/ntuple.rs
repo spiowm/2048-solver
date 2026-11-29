@@ -251,7 +251,8 @@ impl NTupleNetwork {
             return Ok(net);
         }
         // v1 headerless: 12 tuple LUTs [+ counts LUT]
-        let v1_tuples = (12 * LUT_SIZE * 4) as u64;
+        let tuple_count = V1_SHAPES.len();
+        let v1_tuples = (tuple_count * LUT_SIZE * 4) as u64;
         if len != v1_tuples && len != v1_tuples + (COUNT_LUT * 4) as u64 {
             return Err(std::io::Error::new(
                 std::io::ErrorKind::InvalidData,
@@ -261,11 +262,11 @@ impl NTupleNetwork {
         drop(f);
         let mut f = BufReader::new(File::open(path)?);
         let net = Self::with_config(NetConfig::v1(), 0.0);
-        for i in 0..12 {
-            read_table(&mut f, &net.tables[i].w)?;
+        for table in &net.tables[..tuple_count] {
+            read_table(&mut f, &table.w)?;
         }
         if len > v1_tuples {
-            read_table(&mut f, &net.tables[12].w)?;
+            read_table(&mut f, &net.tables[tuple_count].w)?;
         }
         Ok(net)
     }
