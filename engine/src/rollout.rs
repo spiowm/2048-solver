@@ -74,7 +74,7 @@ pub fn policy_step(
         search::update_switched(b, switched);
         return Some(cr[0].0);
     }
-    let ranked = search::ranked_moves_brains(b, tables, nn, depth, switched);
+    let ranked = search::ranked_moves_two_stage(b, tables, nn, depth, switched);
     if ranked.is_empty() {
         return None;
     }

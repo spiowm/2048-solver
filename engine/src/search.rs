@@ -189,7 +189,8 @@ pub fn grid_v2() -> bool {
 }
 
 thread_local! {
-    /// Вага потенціалу сітки для поточного потоку (пізній мозок має свою), інакше GRID_LAMBDA.
+    /// Grid potential weight for the current thread. The late model sets its own; otherwise
+    /// GRID_LAMBDA applies.
     static LAMBDA_OVERRIDE: std::cell::Cell<Option<f64>> = const { std::cell::Cell::new(None) };
 }
 
@@ -207,19 +208,21 @@ pub fn grid_lambda() -> f64 {
     })
 }
 
-/// Другий («пізній») мозок: вмикається, коли сітка дійшла до SWITCH_A плиток 1024 у слотах A
-/// і SWITCH_B плиток 256/512 у слотах B (за замовчуванням A3B3), і далі лишається ввімкненим.
-/// Env: LATE_NN (шлях до ваг), LATE_DEPTH_NN (глибина, за замовч. 1), LATE_LAMBDA (за замовч. 1).
-pub struct LateBrain {
+/// Second model for the endgame. It takes over once the grid holds SWITCH_A tiles of 1024
+/// in the A slots and SWITCH_B tiles of 256 or 512 in the B slots (3 and 3 by default), and
+/// stays active for the rest of the game.
+/// Env: LATE_NN (weights path), LATE_DEPTH_NN (search depth, default 1), LATE_LAMBDA
+/// (grid potential weight, default 1).
+pub struct LateModel {
     pub nn: NTupleNetwork,
     pub depth: Option<u32>,
     pub lambda: f64,
     pub switch: (u32, u32),
 }
 
-pub fn late_brain() -> Option<&'static LateBrain> {
+pub fn late_model() -> Option<&'static LateModel> {
     use std::sync::OnceLock;
-    static B: OnceLock<Option<LateBrain>> = OnceLock::new();
+    static B: OnceLock<Option<LateModel>> = OnceLock::new();
     B.get_or_init(|| {
         let path = std::env::var("LATE_NN").ok()?;
         let num = |k: &str, d: f64| {
@@ -229,8 +232,8 @@ pub fn late_brain() -> Option<&'static LateBrain> {
                 .unwrap_or(d)
         };
         let nn = NTupleNetwork::load(&path).expect("failed to load LATE_NN");
-        eprintln!("late brain: {path}");
-        Some(LateBrain {
+        eprintln!("late model: {path}");
+        Some(LateModel {
             nn,
             depth: Some(num("LATE_DEPTH_NN", 1.0) as u32),
             lambda: num("LATE_LAMBDA", 1.0),
@@ -240,10 +243,10 @@ pub fn late_brain() -> Option<&'static LateBrain> {
     .as_ref()
 }
 
-/// Рішення про розкриття (фінальні злиття). Порівнює очки найкращої послідовності на
-/// `rel_h` ходів з оцінкою продовження гри, з якої знято бонус потенціалу сітки
-/// (lambda * потенціал): інакше бонус робить продовження завжди вигіднішим і бот, не
-/// розкрившись, заходить у глухий кут. Повертає ранжування розкриття або None.
+/// Decides when to release, that is, to play the final merges. Compares the score of the
+/// best `rel_h`-move sequence with the value of continuing, minus the grid potential bonus
+/// (lambda * potential). Without that correction continuing always looks better and the
+/// solver walks into a dead end without cashing in. Returns the release ranking or None.
 #[allow(clippy::too_many_arguments)]
 pub fn release_override(
     b: u64,
@@ -276,8 +279,8 @@ pub fn release_override(
     if rr.is_empty() {
         return None;
     }
-    // Поправка на бонус потенціалу (RELEASE_ADJ=1) перевірена на панелі A4 і шкодить
-    // (≥50k: 19/158 проти 41/158 без неї), тому за замовчуванням вимкнена.
+    // RELEASE_ADJ=1 also subtracts the potential bonus here. It lowered the share of
+    // 50k+ games on the four-1024 test positions, so it is off by default.
     let bonus = if lambda != 0.0 && rel_adj {
         lambda
             * if grid_v2() {
@@ -311,17 +314,17 @@ pub fn release_override(
     }
 }
 
-/// Вага потенціалу, з якою щойно рахувалось ранжування (пізній мозок має свою).
+/// Grid potential weight used for the latest ranking (the late model has its own).
 pub fn current_lambda(switched: bool) -> f64 {
-    match late_brain() {
+    match late_model() {
         Some(l) if switched => l.lambda,
         _ => grid_lambda(),
     }
 }
 
-/// Update sticky `switched` flag when late brain threshold is reached.
+/// Update sticky `switched` flag when the late model threshold is reached.
 pub fn update_switched(b: u64, switched: &mut bool) {
-    if let Some(late) = late_brain() {
+    if let Some(late) = late_model() {
         if !*switched && band_status(b) >= late.switch {
             *switched = true;
         }
@@ -689,16 +692,16 @@ pub fn apply_band_guard_with_opts(
     }
 }
 
-/// Ранжування ходу з урахуванням двох мозків. `switched` липкий: після переходу на пізній
-/// мозок назад не повертається.
-pub fn ranked_moves_brains(
+/// Ranks moves with the main or the late model. `switched` is sticky: once the late model
+/// takes over, the search never goes back.
+pub fn ranked_moves_two_stage(
     b: u64,
     tables: &Tables,
     nn: Option<&NTupleNetwork>,
     depth: Option<u32>,
     switched: &mut bool,
 ) -> Vec<(u8, f64, bool)> {
-    let mut r = if let Some(late) = late_brain() {
+    let mut r = if let Some(late) = late_model() {
         if !*switched && band_status(b) >= late.switch {
             *switched = true;
         }

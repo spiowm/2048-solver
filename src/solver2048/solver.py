@@ -41,8 +41,8 @@ SCORE_MONOTONICITY_POWER = 4.0
 SCORE_MONOTONICITY_WEIGHT = 47.0
 SCORE_SUM_POWER = 3.5
 SCORE_SUM_WEIGHT = 11.0
-SCORE_MERGES_WEIGHT = 650.0  # tuned (native coord-ascent): 700 -> 650
-SCORE_EMPTY_WEIGHT = 300.0  # tuned (native coord-ascent): 270 -> 300, median ~30k
+SCORE_MERGES_WEIGHT = 650.0  # coordinate ascent in the Rust tuner
+SCORE_EMPTY_WEIGHT = 300.0  # coordinate ascent in the Rust tuner
 # Reward for "banked" score content of high tiles (encourages building 512/1024
 # instead of stalling). value_score(exp) = (exp-1)*2**exp; scaled down.
 SCORE_CONTENT_WEIGHT = 4.0
@@ -54,9 +54,8 @@ SCORE_2048_PENALTY = 4_000_000.0
 SCORE_ADJ_MAX_WEIGHT = 60000.0
 HOARD_EXP = 10  # 1024 -- the tile we hoard and must keep apart
 
-# Extended hoarding features (formulas mirror engine/src/heuristic.rs). Kept at 0:
-# hand-guessed weights REGRESSED live play (~13k, early gridlock) -- these need
-# LEARNED weights (n-tuple TD), not manual tuning. See native/NTUPLE_TD_SPEC.md.
+# Extended hoarding features (formulas mirror engine/src/heuristic.rs). They stay at 0:
+# hand-picked weights made play worse, and the learned n-tuple model covers this role.
 SCORE_CORNER_BONUS = 0.0  # 1024 in a row's corner cell (pos 0/3)
 SCORE_EDGE_BONUS = 0.0  # 1024 in a row's inner cell (pos 1/2)
 SCORE_SEP_BONUS = 0.0  # 1024 not adjacent to another 1024 (spread out)
