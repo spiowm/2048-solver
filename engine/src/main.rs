@@ -25,18 +25,27 @@ struct Cli {
 enum Commands {
     /// Run self-play games and report score statistics
     Selfplay {
+        /// Number of games to play
         #[arg(long, default_value_t = 100, value_parser = clap::value_parser!(u32).range(1..))]
         games: u32,
+        /// Base seed; the same seed replays the same set of games
         #[arg(long, default_value_t = 12345)]
         seed: u64,
+        /// Heuristic overrides as name=value pairs, comma separated
         #[arg(long)]
         weights: Option<String>,
+        /// Worker threads, 0 uses every core
         #[arg(long, default_value_t = 0)]
         threads: usize,
+        /// N-tuple model weights; without it the built-in heuristic plays
         #[arg(long)]
         nn: Option<String>,
+        /// Search depth; adaptive when omitted
         #[arg(long)]
         depth: Option<u32>,
+        /// Switch to this model on a dense endgame board and use the tuned endgame profile
+        #[arg(long, requires = "nn")]
+        late_nn: Option<String>,
     },
     /// Train N-Tuple network using TD(0)
     Train {
@@ -85,6 +94,30 @@ enum Commands {
         #[arg(long)]
         depth: Option<u32>,
     },
+}
+
+/// Endgame settings behind the two-model results in docs/benchmark.md.
+const ENDGAME_PROFILE: [(&str, &str); 8] = [
+    ("A4_FEED", "3"),
+    ("BAND_GUARD", "1250"),
+    ("RELEASE_H", "4"),
+    ("A4_RELEASE_TARGET", "52200"),
+    ("CROSS_TARGET", "52152"),
+    ("ROLLOUT_K", "128"),
+    ("ROLLOUT_MIN_SCORE", "42000"),
+    ("ROLLOUT_TARGET", "52050"),
+];
+
+/// Engine options are read from the environment on first use, so the profile is applied
+/// before any search or worker thread starts. Variables that are already set win, which
+/// keeps single settings open to experiments.
+fn use_endgame_profile(late_nn: &str) {
+    std::env::set_var("LATE_NN", late_nn);
+    for (key, value) in ENDGAME_PROFILE {
+        if std::env::var_os(key).is_none() {
+            std::env::set_var(key, value);
+        }
+    }
 }
 
 fn parse_weights(base: Weights, s: &str) -> Weights {
@@ -136,7 +169,11 @@ fn main() {
             threads,
             nn,
             depth,
+            late_nn,
         } => {
+            if let Some(path) = late_nn.as_deref() {
+                use_endgame_profile(path);
+            }
             let w = if let Some(ref s) = weights {
                 parse_weights(Weights::default(), s)
             } else {
